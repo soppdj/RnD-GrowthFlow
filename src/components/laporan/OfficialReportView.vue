@@ -447,28 +447,42 @@
         </div>
       </div>
 
-      <!-- IV. CATATAN EVALUASI & TEMUAN LAPANGAN (RINGKAS) -->
+      <!-- IV. CATATAN EVALUASI & TEMUAN LAPANGAN (HANYA DARI JURNAL, AGENDA & LOG PADA BULAN/PERIODE TERPILIH) -->
       <div class="mb-3">
-        <h3 class="text-[11px] font-bold text-slate-900 uppercase tracking-wider mb-1.5 flex items-center gap-1.5 pb-1 border-b border-slate-200">
-          <span class="w-1.5 h-1.5 rounded-full bg-teal-600"></span>
-          <span>IV. Catatan Evaluasi Eksperimen &amp; Temuan Lapangan</span>
-        </h3>
+        <div class="flex items-center justify-between mb-1.5 pb-1 border-b border-slate-200">
+          <h3 class="text-[11px] font-bold text-slate-900 uppercase tracking-wider flex items-center gap-1.5">
+            <span class="w-1.5 h-1.5 rounded-full bg-teal-600"></span>
+            <span>IV. Catatan Evaluasi Eksperimen &amp; Temuan Lapangan</span>
+          </h3>
+          <span class="text-[9px] text-slate-400 font-medium">
+            Sumber: Jurnal, Agenda &amp; Log ({{ periodLabel }})
+          </span>
+        </div>
 
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[10px]">
+        <div v-if="reportEvaluationFindings.length === 0" class="p-3 rounded-xl bg-slate-50 border border-dashed border-slate-200 text-center text-[10px] text-slate-500">
+          Belum ada catatan evaluasi eksperimen atau temuan lapangan dari Jurnal maupun Agenda pada periode <strong>{{ periodLabel }}</strong>.
+        </div>
+
+        <div v-else class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[10px]">
           <div
-            v-for="log in store.journalLogs.slice(0, 2)"
-            :key="log.id"
-            class="p-2 rounded-xl bg-slate-50 border border-slate-200 space-y-0.5"
+            v-for="item in reportEvaluationFindings"
+            :key="item.id"
+            class="p-2 rounded-xl bg-slate-50 border border-slate-200 space-y-0.5 avoid-page-break"
           >
-            <div class="flex items-center justify-between text-slate-800 font-bold">
-              <span class="truncate">{{ log.focus }}</span>
-              <span class="text-[9px] text-slate-400 font-normal shrink-0 ml-1">{{ formatDate(log.date) }}</span>
+            <div class="flex items-center justify-between gap-1 text-slate-800 font-bold">
+              <div class="flex items-center gap-1 min-w-0">
+                <span class="px-1 py-0.2 rounded text-[8px] font-extrabold uppercase bg-teal-100 text-teal-800 border border-teal-200 shrink-0">
+                  {{ item.source }}
+                </span>
+                <span class="truncate">{{ item.title }}</span>
+              </div>
+              <span class="text-[9px] text-slate-400 font-normal shrink-0 ml-1">{{ formatDate(item.date) }}</span>
             </div>
             <p class="text-slate-600 leading-snug line-clamp-2">
-              <strong class="text-slate-800">Temuan:</strong> {{ log.evaluation }}
+              <strong class="text-slate-800">Temuan:</strong> {{ item.finding }}
             </p>
             <p class="text-slate-600 leading-snug line-clamp-1">
-              <strong class="text-slate-800">Tindak Lanjut:</strong> {{ log.nextSteps }}
+              <strong class="text-slate-800">Tindak Lanjut:</strong> {{ item.nextSteps }}
             </p>
           </div>
         </div>
@@ -513,10 +527,10 @@ import { FileText, Printer } from 'lucide-vue-next';
 
 const store = useGrowthFlowStore();
 
-// Inisialisasi kalender: default ke bulan & tahun saat ini (mulai Juli 2026)
+// Inisialisasi kalender: default ke bulan & tahun saat ini (minimal Juli 2026)
 const now = new Date();
-const activeYear = ref(2026);
-const activeMonth = ref(now.getMonth() === 10 ? 10 : 9); // 10 = Nov, 9 = Okt
+const activeYear = ref(Math.max(2026, now.getFullYear()));
+const activeMonth = ref(now.getFullYear() === 2026 ? Math.max(6, now.getMonth()) : now.getMonth());
 const activeMonthYearKey = ref(`${activeYear.value}-${String(activeMonth.value + 1).padStart(2, '0')}`);
 
 const activeMonthName = computed(() => INDONESIAN_MONTHS[activeMonth.value] || 'November');
@@ -620,9 +634,48 @@ function formatCampaignName(name) {
   return str;
 }
 
+function matchesSelectedPeriod(rawDateStr) {
+  if (!rawDateStr) return selectedPeriod.value === 'all';
+  const itemDate = String(rawDateStr).split('T')[0];
+
+  if (selectedPeriod.value.startsWith('w-')) {
+    const weekNum = parseInt(selectedPeriod.value.replace('w-', ''), 10);
+    const targetWeek = dynamicWeeks.value.find(w => w.weekNum === weekNum);
+    if (targetWeek) {
+      return itemDate >= targetWeek.startDate && itemDate <= targetWeek.endDate;
+    }
+    return false;
+  }
+
+  if (selectedPeriod.value === 'custom') {
+    if (customStartDate.value && itemDate < customStartDate.value) return false;
+    if (customEndDate.value && itemDate > customEndDate.value) return false;
+    return true;
+  }
+
+  if (selectedPeriod.value === 'month') {
+    const targetYM = `${activeYear.value}-${String(activeMonth.value + 1).padStart(2, '0')}`;
+    return itemDate.startsWith(targetYM);
+  }
+
+  if (selectedPeriod.value === 'q1') {
+    return itemDate.startsWith(`${activeYear.value}-01`) || itemDate.startsWith(`${activeYear.value}-02`) || itemDate.startsWith(`${activeYear.value}-03`);
+  }
+  if (selectedPeriod.value === 'q2') {
+    return itemDate.startsWith(`${activeYear.value}-04`) || itemDate.startsWith(`${activeYear.value}-05`) || itemDate.startsWith(`${activeYear.value}-06`);
+  }
+  if (selectedPeriod.value === 'q3') {
+    return itemDate.startsWith(`${activeYear.value}-07`) || itemDate.startsWith(`${activeYear.value}-08`) || itemDate.startsWith(`${activeYear.value}-09`);
+  }
+  if (selectedPeriod.value === 'q4') {
+    return itemDate.startsWith(`${activeYear.value}-10`) || itemDate.startsWith(`${activeYear.value}-11`) || itemDate.startsWith(`${activeYear.value}-12`);
+  }
+
+  return true; // 'all'
+}
+
 // 1. REKAPITULASI JURNAL & AGENDA (Filter Sesuai Periode & Urut Status: Selesai -> On Progress -> Belum Selesai)
 const sortedReportJournalTasks = computed(() => {
-  // Ambil seluruh tugas jurnal dari store
   const tasks = [...store.tasks].map(t => {
     let reportStatus = 'Belum Selesai';
     let statusBadgeClass = 'bg-slate-100 text-slate-600 border-slate-300';
@@ -650,60 +703,90 @@ const sortedReportJournalTasks = computed(() => {
     };
   });
 
-  // Filter berdasarkan selectedPeriod
-  const filtered = tasks.filter(t => {
-    if (!t.date) return true;
-
-    const taskDate = String(t.date).split('T')[0];
-
-    // Filter per minggu dinamis (rentang tanggal presisi minggu tsb)
-    if (selectedPeriod.value.startsWith('w-')) {
-      const weekNum = parseInt(selectedPeriod.value.replace('w-', ''), 10);
-      const targetWeek = dynamicWeeks.value.find(w => w.weekNum === weekNum);
-      if (targetWeek) {
-        return taskDate >= targetWeek.startDate && taskDate <= targetWeek.endDate;
-      }
-      return false;
-    }
-
-    // Filter Custom Range dari Kalender
-    if (selectedPeriod.value === 'custom') {
-      if (customStartDate.value && taskDate < customStartDate.value) return false;
-      if (customEndDate.value && taskDate > customEndDate.value) return false;
-      return true;
-    }
-
-    // Filter Satu Bulan Penuh Kalender
-    if (selectedPeriod.value === 'month') {
-      const targetYM = `${activeYear.value}-${String(activeMonth.value + 1).padStart(2, '0')}`;
-      return taskDate.startsWith(targetYM);
-    }
-
-    // Filter Kuartal
-    if (selectedPeriod.value === 'q1') {
-      return taskDate.startsWith(`${activeYear.value}-01`) || taskDate.startsWith(`${activeYear.value}-02`) || taskDate.startsWith(`${activeYear.value}-03`);
-    }
-    if (selectedPeriod.value === 'q2') {
-      return taskDate.startsWith(`${activeYear.value}-04`) || taskDate.startsWith(`${activeYear.value}-05`) || taskDate.startsWith(`${activeYear.value}-06`);
-    }
-    if (selectedPeriod.value === 'q3') {
-      return taskDate.startsWith(`${activeYear.value}-07`) || taskDate.startsWith(`${activeYear.value}-08`) || taskDate.startsWith(`${activeYear.value}-09`);
-    }
-    if (selectedPeriod.value === 'q4') {
-      return taskDate.startsWith(`${activeYear.value}-10`) || taskDate.startsWith(`${activeYear.value}-11`) || taskDate.startsWith(`${activeYear.value}-12`);
-    }
-
-    return true; // 'all'
-  });
+  const filtered = tasks.filter(t => matchesSelectedPeriod(t.date));
 
   // Urutan data WAJIB: 1. Sudah Selesai, 2. On Progress, 3. Belum Selesai
   return filtered.sort((a, b) => {
     if (a.sortPriority !== b.sortPriority) {
       return a.sortPriority - b.sortPriority;
     }
-    // Jika status sama, urutkan berdasarkan tanggal
     return new Date(a.date || 0) - new Date(b.date || 0);
   });
+});
+
+function hasMeaningfulText(val) {
+  const s = String(val || '').trim();
+  return s.length > 0 && s !== '-' && s.toLowerCase() !== 'null';
+}
+
+function buildFindingSummary(obstacle, evaluation, fallbackText = '') {
+  const evalText = hasMeaningfulText(evaluation) ? String(evaluation).trim() : '';
+  const obsText = hasMeaningfulText(obstacle) && String(obstacle).trim().toLowerCase() !== 'clear'
+    ? String(obstacle).trim()
+    : '';
+
+  if (evalText && obsText) return `${evalText} (Kendala: ${obsText})`;
+  if (evalText) return evalText;
+  if (obsText) return `Kendala: ${obsText}`;
+  return hasMeaningfulText(fallbackText) ? String(fallbackText).trim() : '-';
+}
+
+// 3. BAGIAN IV: CATATAN EVALUASI EKSPERIMEN & TEMUAN LAPANGAN
+// Diambil ketat HANYA dari Jurnal, Agenda, dan Log pada bulan/periode yang dipilih (tanpa memasukkan file bulan sebelumnya)
+const reportEvaluationFindings = computed(() => {
+  const results = [];
+
+  // A. Evaluasi dari Checklist Jurnal (Tasks) pada periode/bulan terpilih
+  (store.tasks || []).forEach(t => {
+    if (!matchesSelectedPeriod(t.date)) return;
+    if (hasMeaningfulText(t.evaluation) || hasMeaningfulText(t.obstacle) || hasMeaningfulText(t.conclusion)) {
+      results.push({
+        id: `task-${t.id}`,
+        source: 'Jurnal',
+        title: t.title,
+        date: String(t.date).split('T')[0],
+        finding: buildFindingSummary(t.obstacle, t.evaluation, t.notes),
+        nextSteps: hasMeaningfulText(t.conclusion)
+          ? String(t.conclusion).trim()
+          : (t.completed ? 'Selesai dilaksanakan' : 'Dalam tindak lanjut')
+      });
+    }
+  });
+
+  // B. Evaluasi dari Agenda & Roadmap (Milestones) pada periode/bulan terpilih
+  (store.milestones || []).forEach(m => {
+    if (!matchesSelectedPeriod(m.deadline)) return;
+    if (hasMeaningfulText(m.evaluation) || hasMeaningfulText(m.obstacle) || hasMeaningfulText(m.conclusion)) {
+      results.push({
+        id: `milestone-${m.id}`,
+        source: 'Agenda',
+        title: m.title,
+        date: String(m.deadline).split('T')[0],
+        finding: buildFindingSummary(m.obstacle, m.evaluation, m.targetMetric),
+        nextSteps: hasMeaningfulText(m.conclusion)
+          ? String(m.conclusion).trim()
+          : (m.status === 'Done' ? 'Milestone tercapai' : `Progres ${m.progressPercent || 0}%`)
+      });
+    }
+  });
+
+  // C. Catatan Log Eksperimen Harian pada periode/bulan terpilih
+  (store.journalLogs || []).forEach(log => {
+    if (!matchesSelectedPeriod(log.date)) return;
+    results.push({
+      id: `log-${log.id}`,
+      source: 'Log Riset',
+      title: log.focus || 'Log Eksperimen',
+      date: String(log.date).split('T')[0],
+      finding: buildFindingSummary('', log.evaluation, log.growthFindings),
+      nextSteps: hasMeaningfulText(log.nextSteps) ? String(log.nextSteps).trim() : '-'
+    });
+  });
+
+  // Urutkan berdasarkan tanggal terbaru di bulan terpilih, maksimal 4 item agar muat rapi 1 lembar A4
+  return results
+    .sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')))
+    .slice(0, 4);
 });
 
 // Batasi tampilan maksimal 6 agenda teratas jika tampilan bulanan agar muat presisi 1 lembar A4

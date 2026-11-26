@@ -14,6 +14,252 @@ import { createClient } from '@supabase/supabase-js';
 import { supabase as defaultSupabase } from '@/supabase';
 
 const STORAGE_KEY = 'rnd_growthflow_v1';
+const PENDING_SYNC_KEY = 'rnd_growthflow_pending_sync_v1';
+const DB_MIGRATED_KEY = 'rnd_growthflow_db_migrated_v2';
+
+function loadPendingSync() {
+  const empty = {
+    upserts: {
+      profile: false,
+      tasks: [],
+      journalLogs: [],
+      milestones: [],
+      campaigns: [],
+      donationPrograms: [],
+      rdKpis: []
+    },
+    deletes: {
+      tasks: [],
+      journalLogs: [],
+      milestones: [],
+      campaigns: [],
+      donationPrograms: []
+    }
+  };
+  try {
+    const raw = localStorage.getItem(PENDING_SYNC_KEY);
+    if (!raw) return empty;
+    const parsed = JSON.parse(raw);
+    return {
+      upserts: { ...empty.upserts, ...(parsed.upserts || {}) },
+      deletes: { ...empty.deletes, ...(parsed.deletes || {}) }
+    };
+  } catch {
+    return empty;
+  }
+}
+
+function savePendingSync(pending) {
+  try {
+    localStorage.setItem(PENDING_SYNC_KEY, JSON.stringify(pending));
+  } catch (e) {
+    console.warn('Gagal simpan pendingSync:', e);
+  }
+}
+
+function mapDbToTask(dbT) {
+  return {
+    id: dbT.id,
+    title: dbT.title || '',
+    category: String(dbT.category || 'OUTPUT').toUpperCase(),
+    completed: Boolean(dbT.completed !== undefined ? dbT.completed : dbT.is_completed),
+    estimatedHours: Number(dbT.estimated_hours ?? dbT.estimatedHours) || 1.0,
+    priority: String(dbT.priority || 'MEDIUM').toUpperCase(),
+    date: (dbT.due_date || dbT.date || new Date().toISOString().split('T')[0]).split('T')[0],
+    notes: dbT.description !== undefined ? (dbT.description || '') : (dbT.notes || ''),
+    obstacle: dbT.obstacle || '',
+    evaluation: dbT.evaluation || '',
+    conclusion: dbT.conclusion || '',
+    workResultUrl: dbT.work_result_url || dbT.workResultUrl || '',
+    workResultTitle: dbT.work_result_title || dbT.workResultTitle || '',
+    attachments: Array.isArray(dbT.attachments) ? dbT.attachments : []
+  };
+}
+
+function mapTaskToDb(t) {
+  const completed = Boolean(t.completed);
+  return {
+    id: t.id,
+    title: t.title || 'Tugas R&D',
+    category: String(t.category || 'output').toLowerCase(),
+    is_completed: completed,
+    completed_at: completed ? (t.completedAt || new Date().toISOString()) : null,
+    estimated_hours: Number(t.estimatedHours) || 1.0,
+    priority: String(t.priority || 'medium').toLowerCase(),
+    due_date: (t.date || new Date().toISOString().split('T')[0]).split('T')[0],
+    description: t.notes || '',
+    obstacle: t.obstacle || null,
+    evaluation: t.evaluation || null,
+    conclusion: t.conclusion || null,
+    work_result_url: t.workResultUrl || null,
+    work_result_title: t.workResultTitle || null,
+    attachments: Array.isArray(t.attachments) ? t.attachments : [],
+    updated_at: new Date().toISOString()
+  };
+}
+
+function mapDbToMilestone(dbM) {
+  return {
+    id: dbM.id,
+    title: dbM.title || '',
+    deadline: (dbM.deadline || new Date().toISOString().split('T')[0]).split('T')[0],
+    type: dbM.type || 'Monthly',
+    category: String(dbM.category || 'OUTCOME').toUpperCase(),
+    targetMetric: dbM.target_metric || dbM.targetMetric || '',
+    progressPercent: Number(dbM.progress_percent ?? dbM.progressPercent) || 0,
+    status: dbM.status || 'In Progress',
+    obstacle: dbM.obstacle || '',
+    evaluation: dbM.evaluation || '',
+    conclusion: dbM.conclusion || '',
+    workResultUrl: dbM.work_result_url || dbM.workResultUrl || '',
+    workResultTitle: dbM.work_result_title || dbM.workResultTitle || '',
+    attachments: Array.isArray(dbM.attachments) ? dbM.attachments : []
+  };
+}
+
+function mapMilestoneToDb(m) {
+  return {
+    id: m.id,
+    title: m.title || 'Milestone R&D',
+    deadline: (m.deadline || new Date().toISOString().split('T')[0]).split('T')[0],
+    type: ['Weekly', 'Monthly', 'Quarterly'].includes(m.type) ? m.type : 'Monthly',
+    category: String(m.category || 'OUTCOME').toUpperCase(),
+    target_metric: m.targetMetric || '-',
+    progress_percent: Math.min(100, Math.max(0, Number(m.progressPercent) || 0)),
+    status: ['In Progress', 'Done', 'Pending'].includes(m.status) ? m.status : 'In Progress',
+    obstacle: m.obstacle || null,
+    evaluation: m.evaluation || null,
+    conclusion: m.conclusion || null,
+    work_result_url: m.workResultUrl || null,
+    work_result_title: m.workResultTitle || null,
+    attachments: Array.isArray(m.attachments) ? m.attachments : []
+  };
+}
+
+function mapDbToJournalLog(dbL) {
+  return {
+    id: dbL.id,
+    date: (dbL.date || new Date().toISOString().split('T')[0]).split('T')[0],
+    focus: dbL.focus || '',
+    evaluation: dbL.evaluation || '',
+    growthFindings: dbL.growth_findings ?? dbL.growthFindings ?? '',
+    nextSteps: dbL.next_steps ?? dbL.nextSteps ?? ''
+  };
+}
+
+function mapJournalLogToDb(l) {
+  return {
+    id: l.id,
+    date: (l.date || new Date().toISOString().split('T')[0]).split('T')[0],
+    focus: l.focus || '-',
+    evaluation: l.evaluation || '-',
+    growth_findings: l.growthFindings || '',
+    next_steps: l.nextSteps || ''
+  };
+}
+
+function mapDbToCampaign(c) {
+  return {
+    id: c.id,
+    name: c.name || '',
+    platform: c.platform || 'Meta Ads',
+    stage: c.stage || 'TEST',
+    adSpend: Number(c.ad_spend ?? c.adSpend) || 0,
+    newDonors: Number(c.new_donors ?? c.newDonors) || 0,
+    revenue: Number(c.revenue) || 0,
+    hookType: c.hook_type ?? c.hookType ?? '',
+    status: c.status || 'Active',
+    startDate: (c.start_date || c.startDate || new Date().toISOString().split('T')[0]).split('T')[0],
+    notes: c.notes || ''
+  };
+}
+
+function mapCampaignToDb(c) {
+  return {
+    id: c.id,
+    name: c.name || 'Kampanye R&D',
+    platform: c.platform || 'Meta Ads',
+    stage: ['TEST', 'SCALE_1', 'SCALE_2'].includes(c.stage) ? c.stage : 'TEST',
+    ad_spend: Number(c.adSpend) || 0,
+    new_donors: Math.round(Number(c.newDonors) || 0),
+    revenue: Number(c.revenue) || 0,
+    hook_type: c.hookType || '',
+    status: ['Active', 'Paused', 'Graduated'].includes(c.status) ? c.status : 'Active',
+    start_date: (c.startDate || new Date().toISOString().split('T')[0]).split('T')[0],
+    notes: c.notes || ''
+  };
+}
+
+function mapDbToDonationProgram(p) {
+  return {
+    id: p.id,
+    name: p.name || '',
+    category: p.category || 'Wakaf',
+    targetAmount: Number(p.target_amount ?? p.targetAmount) || 0,
+    realizedAmount: Number(p.realized_amount ?? p.realizedAmount) || 0,
+    adSpend: Number(p.ad_spend ?? p.adSpend) || 0,
+    newDonors: Number(p.new_donors ?? p.newDonors) || 0,
+    status: p.status || 'Active',
+    description: p.description || '',
+    createdAt: p.created_at || p.createdAt
+  };
+}
+
+function mapDonationProgramToDb(p) {
+  return {
+    id: p.id,
+    name: p.name || 'Program Donasi',
+    category: p.category || 'Wakaf',
+    target_amount: Number(p.targetAmount) || 0,
+    realized_amount: Number(p.realizedAmount) || 0,
+    ad_spend: Number(p.adSpend) || 0,
+    new_donors: Math.round(Number(p.newDonors) || 0),
+    status: p.status || 'Active',
+    description: p.description || ''
+  };
+}
+
+function mapProfileToDb(profile, rdProductPrice) {
+  return {
+    id: 'default-user',
+    full_name: profile.fullName || 'Sopianto Djahar',
+    role: profile.role || 'R&D Digital Marketing',
+    organization: profile.organization || 'Yayasan Khoirur Rooziqiin',
+    tagline: profile.tagline || '',
+    quarter_target: Number(profile.quarterTarget) || 450000000,
+    work_capacity_hours_per_day: Number(profile.workCapacityHoursPerDay) || 8,
+    work_days_per_week: Number(profile.workDaysPerWeek) || 3,
+    foundation_address: profile.foundationAddress || '',
+    foundation_contact: profile.foundationContact || '',
+    telegram_bot_token: profile.telegramBotToken ? String(profile.telegramBotToken).trim() : '',
+    telegram_admin_chat_id: profile.telegramAdminChatId ? String(profile.telegramAdminChatId).trim() : '',
+    avatar_url: profile.avatarUrl || '',
+    avatar_zoom: Number(profile.avatarZoom) || 100,
+    avatar_x: Number(profile.avatarX) ?? 50,
+    avatar_y: Number(profile.avatarY) ?? 50,
+    rd_product_price: Number(rdProductPrice !== undefined ? rdProductPrice : profile.rdProductPrice) || 50000,
+    updated_at: new Date().toISOString()
+  };
+}
+
+function mapRdKpiToDb(kpi) {
+  return {
+    id: kpi.id,
+    no: Number(kpi.no) || 1,
+    metric: kpi.metric || '',
+    target_kpi: kpi.targetKpi || '',
+    has_product_price: Boolean(kpi.hasProductPrice),
+    actual_target: Number(kpi.actualTarget) || 0,
+    actual_target_formatted: kpi.actualTargetFormatted || '',
+    current_value: Number(kpi.currentValue) || 0,
+    current_value_formatted: kpi.currentValueFormatted || '',
+    unit: kpi.unit || 'percent',
+    status: kpi.status || 'optimal',
+    funnel_phase: kpi.funnelPhase || null,
+    actions: Array.isArray(kpi.actions) ? kpi.actions : [],
+    updated_at: new Date().toISOString()
+  };
+}
 
 /**
  * Mengurutkan daftar task/jurnal secara kronologis dari tanggal 1 hingga 30/31 (Ascending).
@@ -36,24 +282,24 @@ export function sortTasksChronologically(taskList) {
 
 export const useGrowthFlowStore = defineStore('growthFlow', {
   state: () => {
-    // Try to load cached data or fallback to rich mock data
     const saved = localStorage.getItem(STORAGE_KEY);
     if (saved) {
       try {
         const parsed = JSON.parse(saved);
-        // Load profile with backwards-compatible defaults for avatar adjustments
         let profile = { ...initialProfile, ...(parsed.profile || {}) };
-        profile.foundationAddress = 'Jl. Raya Cimareme Rt.001 Rw.002 Desa Cimareme Kec. Ngamprah Kab. Bandung Barat';
+        profile.foundationAddress = parsed.profile?.foundationAddress || initialProfile.foundationAddress;
         profile.workDaysPerWeek = profile.workDaysPerWeek || 3;
         if (profile.fullName === 'Ustadz Rizky Syahputra') {
           profile = { ...initialProfile, ...profile, fullName: 'Sopianto Djahar' };
         }
 
-        let donationPrograms = parsed.donationPrograms;
-        if (!donationPrograms || donationPrograms.length < 5 || (donationPrograms[0] && donationPrograms[0].name === 'Wakaf Sumur Air Bersih Pelosok')) {
+        let donationPrograms = Array.isArray(parsed.donationPrograms)
+          ? parsed.donationPrograms
+          : [...initialDonationPrograms];
+
+        if (donationPrograms.length > 0 && donationPrograms[0]?.name === 'Wakaf Sumur Air Bersih Pelosok') {
           donationPrograms = [...initialDonationPrograms];
-        } else if (Array.isArray(donationPrograms)) {
-          // Pastikan program bawaan/lama selalu di atas dan program baru selalu berada di bagian paling bawah
+        } else if (donationPrograms.length > 0) {
           const baseNames = ['zakat', 'wakaf', 'infaq & sedekah', 'wali asuh', 'program khusus (renovasi wudhu)'];
           const baseIds = ['prog-1', 'prog-2', 'prog-3', 'prog-4', 'prog-5'];
           const baseProgs = [];
@@ -61,116 +307,73 @@ export const useGrowthFlowStore = defineStore('growthFlow', {
 
           donationPrograms.forEach(p => {
             const isBase = baseIds.includes(p.id) || baseNames.includes((p.name || '').trim().toLowerCase());
-            if (isBase) {
-              baseProgs.push(p);
-            } else {
-              customProgs.push(p);
-            }
+            if (isBase) baseProgs.push(p);
+            else customProgs.push(p);
           });
 
-          // Satukan dengan program baru di bagian bawah
           if (customProgs.length > 0) {
             donationPrograms = [...baseProgs, ...customProgs];
           }
         }
 
-        // Pastikan seluruh data tugas/jurnal yang sudah diinput pengguna tidak berubah atau ter-reset
-        let tasks = parsed.tasks;
-        if (Array.isArray(tasks) && tasks.length > 0) {
-          tasks = tasks.map(t => ({
-            id: t.id || ('task-' + Date.now()),
-            title: t.title || '',
-            category: (t.category || 'OUTPUT').toUpperCase(),
-            completed: Boolean(t.completed !== undefined ? t.completed : t.is_completed),
-            estimatedHours: Number(t.estimatedHours || t.estimated_hours) || 1.0,
-            priority: (t.priority || 'MEDIUM').toUpperCase(),
-            date: t.date || t.due_date || new Date().toISOString().split('T')[0],
-            notes: t.notes !== undefined ? t.notes : (t.description || ''),
-            obstacle: t.obstacle !== undefined ? t.obstacle : '',
-            evaluation: t.evaluation !== undefined ? t.evaluation : '',
-            conclusion: t.conclusion !== undefined ? t.conclusion : '',
-            workResultUrl: t.workResultUrl || t.work_result_url || '',
-            workResultTitle: t.workResultTitle || t.work_result_title || '',
-            attachments: Array.isArray(t.attachments) ? t.attachments : []
-          }));
-          tasks = sortTasksChronologically(tasks);
-        } else {
-          tasks = sortTasksChronologically(initialTasks);
-        }
+        let tasks = Array.isArray(parsed.tasks)
+          ? parsed.tasks.map(t => mapDbToTask(t))
+          : sortTasksChronologically(initialTasks);
+        tasks = sortTasksChronologically(tasks);
 
-        let milestones = parsed.milestones || initialMilestones;
-        if (!Array.isArray(milestones) || milestones.length < 4) {
-          milestones = [...initialMilestones];
-        } else {
-          milestones = milestones.map(m => {
-            const init = initialMilestones.find(im => im.id === m.id);
-            if (init) {
-              return {
-                ...init,
-                ...m,
-                workResultUrl: m.workResultUrl || init.workResultUrl,
-                workResultTitle: m.workResultTitle || init.workResultTitle,
-                attachments: m.attachments || init.attachments,
-                obstacle: m.obstacle !== undefined ? m.obstacle : init.obstacle,
-                evaluation: m.evaluation !== undefined ? m.evaluation : init.evaluation,
-                conclusion: m.conclusion !== undefined ? m.conclusion : init.conclusion
-              };
-            }
-            return m;
-          });
-        }
+        let milestones = Array.isArray(parsed.milestones)
+          ? parsed.milestones.map(m => mapDbToMilestone(m))
+          : [...initialMilestones];
+
+        let journalLogs = Array.isArray(parsed.journalLogs)
+          ? parsed.journalLogs.map(l => mapDbToJournalLog(l))
+          : [...initialJournalLogs];
 
         let rdKpis = [...initialRdKpis];
-        if (Array.isArray(parsed.rdKpis) && parsed.rdKpis.length >= 9) {
+        if (Array.isArray(parsed.rdKpis) && parsed.rdKpis.length > 0) {
           rdKpis = initialRdKpis.map((init, idx) => {
             const found = parsed.rdKpis.find(k => k.id === init.id);
-            return {
-              ...init,
-              no: idx + 1,
-              targetKpi: init.targetKpi,
-              actualTargetFormatted: init.actualTargetFormatted,
-              actions: init.actions,
-              currentValue: found ? found.currentValue : init.currentValue,
-              currentValueFormatted: found ? found.currentValueFormatted : init.currentValueFormatted
-            };
+            return found ? { ...init, ...found, no: idx + 1 } : { ...init, no: idx + 1 };
           });
         }
 
-        let campaigns = parsed.campaigns || initialCampaigns;
-        if (Array.isArray(campaigns)) {
-          campaigns = campaigns.map(c => {
-            if (c.name && c.name.includes('"')) {
-              const match = c.name.match(/"([^"]+)"/);
-              if (match) {
-                return { ...c, name: match[1].trim() };
+        let campaigns = Array.isArray(parsed.campaigns)
+          ? parsed.campaigns.map(c => {
+              const mapped = mapDbToCampaign(c);
+              if (mapped.name && mapped.name.includes('"')) {
+                const match = mapped.name.match(/"([^"]+)"/);
+                if (match) mapped.name = match[1].trim();
+              } else if (mapped.name && mapped.name.includes(',')) {
+                const parts = mapped.name.split(',');
+                const candidate = parts.find(p => {
+                  const clean = p.trim().replace(/^["']|["']$/g, '');
+                  return clean.length > 3 && !/^\d{4}-\d{2}-\d{2}$/.test(clean) && isNaN(Number(clean)) && !clean.startsWith('active') && !clean.startsWith('actions:');
+                });
+                if (candidate) mapped.name = candidate.trim().replace(/^["']|["']$/g, '');
               }
-            } else if (c.name && c.name.includes(',')) {
-              const parts = c.name.split(',');
-              const candidate = parts.find(p => {
-                const clean = p.trim().replace(/^["']|["']$/g, '');
-                return clean.length > 3 && !/^\d{4}-\d{2}-\d{2}$/.test(clean) && isNaN(Number(clean)) && !clean.startsWith('active') && !clean.startsWith('actions:');
-              });
-              if (candidate) return { ...c, name: candidate.trim().replace(/^["']|["']$/g, '') };
-            }
-            return c;
-          });
-        }
+              return mapped;
+            })
+          : [...initialCampaigns];
 
         return {
           profile: profile || initialProfile,
-          tasks: tasks || initialTasks,
-          journalLogs: parsed.journalLogs || initialJournalLogs,
-          milestones: milestones || initialMilestones,
-          campaigns: campaigns || initialCampaigns,
-          donationPrograms: donationPrograms || initialDonationPrograms,
+          tasks,
+          journalLogs,
+          milestones,
+          campaigns,
+          donationPrograms,
           rdProductPrice: parsed.rdProductPrice !== undefined ? parsed.rdProductPrice : initialRdProductPrice,
-          rdKpis: rdKpis,
+          rdKpis,
           activeTab: 'dashboard',
           currentDate: new Date().toISOString(),
           filterPeriod: 'q4-2026',
           selectedDonationMonth: 'current',
           searchQuery: '',
-          isOffline: !navigator.onLine
+          isOffline: !navigator.onLine,
+          dbSyncStatus: 'idle',
+          lastSyncedAt: null,
+          dbLastError: '',
+          hasSavedLocalState: true
         };
       } catch (e) {
         console.error('Failed to parse saved state, using mock data:', e);
@@ -179,7 +382,7 @@ export const useGrowthFlowStore = defineStore('growthFlow', {
 
     return {
       profile: { ...initialProfile },
-      tasks: [...initialTasks],
+      tasks: sortTasksChronologically([...initialTasks]),
       journalLogs: [...initialJournalLogs],
       milestones: [...initialMilestones],
       campaigns: [...initialCampaigns],
@@ -191,7 +394,11 @@ export const useGrowthFlowStore = defineStore('growthFlow', {
       filterPeriod: 'q4-2026',
       selectedDonationMonth: 'current',
       searchQuery: '',
-      isOffline: !navigator.onLine
+      isOffline: !navigator.onLine,
+      dbSyncStatus: 'idle',
+      lastSyncedAt: null,
+      dbLastError: '',
+      hasSavedLocalState: false
     };
   },
 
@@ -486,8 +693,186 @@ export const useGrowthFlowStore = defineStore('growthFlow', {
           rdKpis: this.rdKpis
         };
         localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+        this.hasSavedLocalState = true;
       } catch (e) {
         console.error('Failed to save to local storage:', e);
+      }
+    },
+
+    // Queue helpers untuk menjamin 100% perubahan user tersimpan ke database meski offline sementara
+    _queueUpsert(entityKey, id = null) {
+      const pending = loadPendingSync();
+      if (entityKey === 'profile') {
+        pending.upserts.profile = true;
+      } else if (id && Array.isArray(pending.upserts[entityKey])) {
+        if (!pending.upserts[entityKey].includes(id)) {
+          pending.upserts[entityKey].push(id);
+        }
+        if (Array.isArray(pending.deletes[entityKey])) {
+          pending.deletes[entityKey] = pending.deletes[entityKey].filter(x => x !== id);
+        }
+      }
+      savePendingSync(pending);
+    },
+
+    _clearQueuedUpsert(entityKey, id = null) {
+      const pending = loadPendingSync();
+      if (entityKey === 'profile') {
+        pending.upserts.profile = false;
+      } else if (id && Array.isArray(pending.upserts[entityKey])) {
+        pending.upserts[entityKey] = pending.upserts[entityKey].filter(x => x !== id);
+      }
+      savePendingSync(pending);
+    },
+
+    _queueDelete(entityKey, id) {
+      const pending = loadPendingSync();
+      if (Array.isArray(pending.deletes[entityKey]) && !pending.deletes[entityKey].includes(id)) {
+        pending.deletes[entityKey].push(id);
+      }
+      if (Array.isArray(pending.upserts[entityKey])) {
+        pending.upserts[entityKey] = pending.upserts[entityKey].filter(x => x !== id);
+      }
+      savePendingSync(pending);
+    },
+
+    _clearQueuedDelete(entityKey, id) {
+      const pending = loadPendingSync();
+      if (Array.isArray(pending.deletes[entityKey])) {
+        pending.deletes[entityKey] = pending.deletes[entityKey].filter(x => x !== id);
+      }
+      savePendingSync(pending);
+    },
+
+    async _persistUpsert(tableName, entityKey, rowPayload, idForQueue = null) {
+      this._queueUpsert(entityKey, idForQueue);
+      const client = this.getSupabaseClient();
+      if (!client) {
+        this.dbSyncStatus = 'error';
+        return false;
+      }
+      this.dbSyncStatus = 'syncing';
+      try {
+        const { error } = await client.from(tableName).upsert(rowPayload, { onConflict: 'id' });
+        if (error) {
+          console.error(`❌ Gagal simpan ke ${tableName}:`, error.message, error);
+          this.dbSyncStatus = 'error';
+          this.dbLastError = error.message;
+          return false;
+        }
+        this._clearQueuedUpsert(entityKey, idForQueue);
+        this.dbSyncStatus = 'synced';
+        this.lastSyncedAt = new Date().toISOString();
+        this.dbLastError = '';
+        return true;
+      } catch (e) {
+        console.error(`❌ Exception simpan ke ${tableName}:`, e.message);
+        this.dbSyncStatus = 'error';
+        this.dbLastError = e.message;
+        return false;
+      }
+    },
+
+    async _persistDelete(tableName, entityKey, id) {
+      this._queueDelete(entityKey, id);
+      const client = this.getSupabaseClient();
+      if (!client) {
+        this.dbSyncStatus = 'error';
+        return false;
+      }
+      this.dbSyncStatus = 'syncing';
+      try {
+        const { error } = await client.from(tableName).delete().eq('id', id);
+        if (error) {
+          console.error(`❌ Gagal hapus dari ${tableName}:`, error.message);
+          this.dbSyncStatus = 'error';
+          this.dbLastError = error.message;
+          return false;
+        }
+        this._clearQueuedDelete(entityKey, id);
+        this.dbSyncStatus = 'synced';
+        this.lastSyncedAt = new Date().toISOString();
+        this.dbLastError = '';
+        return true;
+      } catch (e) {
+        console.error(`❌ Exception hapus dari ${tableName}:`, e.message);
+        this.dbSyncStatus = 'error';
+        this.dbLastError = e.message;
+        return false;
+      }
+    },
+
+    async flushPendingSync() {
+      const client = this.getSupabaseClient();
+      if (!client) return;
+      const pending = loadPendingSync();
+
+      // Flush deletes
+      const deleteMap = [
+        ['tasks', 'tasks'],
+        ['journal_logs', 'journalLogs'],
+        ['milestones', 'milestones'],
+        ['campaigns', 'campaigns'],
+        ['donation_programs', 'donationPrograms']
+      ];
+      for (const [tableName, entityKey] of deleteMap) {
+        for (const id of [...(pending.deletes[entityKey] || [])]) {
+          await this._persistDelete(tableName, entityKey, id);
+        }
+      }
+
+      // Flush upserts
+      if (pending.upserts.profile) {
+        await this._persistUpsert('profiles', 'profile', mapProfileToDb(this.profile, this.rdProductPrice));
+      }
+
+      const upsertPairs = [
+        ['tasks', 'tasks', this.tasks, mapTaskToDb],
+        ['journal_logs', 'journalLogs', this.journalLogs, mapJournalLogToDb],
+        ['milestones', 'milestones', this.milestones, mapMilestoneToDb],
+        ['campaigns', 'campaigns', this.campaigns, mapCampaignToDb],
+        ['donation_programs', 'donationPrograms', this.donationPrograms, mapDonationProgramToDb],
+        ['rd_kpis', 'rdKpis', this.rdKpis, mapRdKpiToDb]
+      ];
+
+      for (const [tableName, entityKey, collection, mapper] of upsertPairs) {
+        for (const id of [...(pending.upserts[entityKey] || [])]) {
+          const item = (collection || []).find(x => x.id === id);
+          if (item) {
+            await this._persistUpsert(tableName, entityKey, mapper(item), id);
+          } else {
+            this._clearQueuedUpsert(entityKey, id);
+          }
+        }
+      }
+    },
+
+    async pushAllLocalDataToSupabase() {
+      const client = this.getSupabaseClient();
+      if (!client) return;
+
+      try {
+        await client.from('profiles').upsert(mapProfileToDb(this.profile, this.rdProductPrice), { onConflict: 'id' });
+        if (this.tasks.length > 0) {
+          await client.from('tasks').upsert(this.tasks.map(mapTaskToDb), { onConflict: 'id' });
+        }
+        if (this.journalLogs.length > 0) {
+          await client.from('journal_logs').upsert(this.journalLogs.map(mapJournalLogToDb), { onConflict: 'id' });
+        }
+        if (this.milestones.length > 0) {
+          await client.from('milestones').upsert(this.milestones.map(mapMilestoneToDb), { onConflict: 'id' });
+        }
+        if (this.campaigns.length > 0) {
+          await client.from('campaigns').upsert(this.campaigns.map(mapCampaignToDb), { onConflict: 'id' });
+        }
+        if (this.donationPrograms.length > 0) {
+          await client.from('donation_programs').upsert(this.donationPrograms.map(mapDonationProgramToDb), { onConflict: 'id' });
+        }
+        if (this.rdKpis.length > 0) {
+          await client.from('rd_kpis').upsert(this.rdKpis.map(mapRdKpiToDb), { onConflict: 'id' });
+        }
+      } catch (e) {
+        console.warn('Warning saat migrasi awal ke Supabase:', e.message);
       }
     },
 
@@ -495,103 +880,151 @@ export const useGrowthFlowStore = defineStore('growthFlow', {
       const client = this.getSupabaseClient();
       if (!client) return;
 
+      this.dbSyncStatus = 'syncing';
       try {
-        // 1. Fetch Profile
-        const { data: dbProfile } = await client.from('profiles').select('*').limit(1).maybeSingle();
-        if (dbProfile) {
+        // 1. Kirim semua perubahan lokal yang sempat tertunda (offline / pending) terlebih dahulu
+        await this.flushPendingSync();
+
+        // 2. Migrasi satu kali untuk data user yang sebelumnya tersimpan di localStorage sebelum pembaruan DB sync penuh
+        if (this.hasSavedLocalState && localStorage.getItem(DB_MIGRATED_KEY) !== 'true') {
+          await this.pushAllLocalDataToSupabase();
+          localStorage.setItem(DB_MIGRATED_KEY, 'true');
+        }
+
+        const pending = loadPendingSync();
+
+        // 3. Fetch Profile
+        const { data: dbProfile, error: profErr } = await client.from('profiles').select('*').limit(1).maybeSingle();
+        if (!profErr && dbProfile && !pending.upserts.profile) {
           this.profile = {
             ...this.profile,
             fullName: dbProfile.full_name || this.profile.fullName,
             role: dbProfile.role || this.profile.role,
             organization: dbProfile.organization || this.profile.organization,
-            tagline: dbProfile.tagline || this.profile.tagline,
+            tagline: dbProfile.tagline !== undefined ? dbProfile.tagline : this.profile.tagline,
             quarterTarget: Number(dbProfile.quarter_target) || this.profile.quarterTarget,
             workDaysPerWeek: Number(dbProfile.work_days_per_week) || this.profile.workDaysPerWeek,
             workCapacityHoursPerDay: Number(dbProfile.work_capacity_hours_per_day) || this.profile.workCapacityHoursPerDay,
-            telegramBotToken: dbProfile.telegram_bot_token || this.profile.telegramBotToken,
-            telegramAdminChatId: dbProfile.telegram_admin_chat_id || this.profile.telegramAdminChatId,
+            telegramBotToken: dbProfile.telegram_bot_token !== undefined ? dbProfile.telegram_bot_token : this.profile.telegramBotToken,
+            telegramAdminChatId: dbProfile.telegram_admin_chat_id !== undefined ? dbProfile.telegram_admin_chat_id : this.profile.telegramAdminChatId,
             rdProductPrice: Number(dbProfile.rd_product_price) || this.profile.rdProductPrice,
             foundationAddress: dbProfile.foundation_address || this.profile.foundationAddress,
+            foundationContact: dbProfile.foundation_contact || this.profile.foundationContact,
             avatarUrl: dbProfile.avatar_url || this.profile.avatarUrl,
-            avatarZoom: dbProfile.avatar_zoom || this.profile.avatarZoom,
-            avatarX: dbProfile.avatar_x || this.profile.avatarX,
-            avatarY: dbProfile.avatar_y || this.profile.avatarY
+            avatarZoom: dbProfile.avatar_zoom ?? this.profile.avatarZoom,
+            avatarX: dbProfile.avatar_x ?? this.profile.avatarX,
+            avatarY: dbProfile.avatar_y ?? this.profile.avatarY,
+            isSupabaseConnected: true
           };
-        }
-
-        // 2. Fetch Tasks (Merge aman tanpa menimpa data lokal pengguna)
-        const { data: dbTasks, error: taskErr } = await client.from('tasks').select('*');
-        if (!taskErr && dbTasks && dbTasks.length > 0) {
-          const localTasks = Array.isArray(this.tasks) ? [...this.tasks] : [];
-          let hasNewFromDb = false;
-
-          dbTasks.forEach(dbT => {
-            const existsLocally = localTasks.find(lt => lt.id === dbT.id);
-            if (!existsLocally) {
-              localTasks.push({
-                id: dbT.id,
-                title: dbT.title || '',
-                category: (dbT.category || 'OUTPUT').toUpperCase(),
-                completed: Boolean(dbT.is_completed !== undefined ? dbT.is_completed : dbT.completed),
-                estimatedHours: Number(dbT.estimated_hours) || 1.0,
-                priority: (dbT.priority || 'MEDIUM').toUpperCase(),
-                date: dbT.due_date || dbT.date || new Date().toISOString().split('T')[0],
-                notes: dbT.description !== undefined ? dbT.description : (dbT.notes || ''),
-                obstacle: dbT.obstacle || '',
-                evaluation: dbT.evaluation || '',
-                conclusion: dbT.conclusion || '',
-                workResultUrl: dbT.work_result_url || '',
-                workResultTitle: dbT.work_result_title || '',
-                attachments: Array.isArray(dbT.attachments) ? dbT.attachments : []
-              });
-              hasNewFromDb = true;
-            }
-          });
-
-          this.tasks = sortTasksChronologically(localTasks);
-          if (hasNewFromDb) {
-            this.saveToStorage();
+          if (dbProfile.rd_product_price !== undefined && dbProfile.rd_product_price !== null) {
+            this.rdProductPrice = Number(dbProfile.rd_product_price) || this.rdProductPrice;
           }
         }
 
-        // 3. Fetch Campaigns
-        const { data: dbCampaigns, error: campErr } = await client.from('campaigns').select('*');
-        if (!campErr && dbCampaigns && dbCampaigns.length > 0) {
-          this.campaigns = dbCampaigns.map(c => ({
-            id: c.id,
-            name: c.name,
-            platform: c.platform,
-            stage: c.stage,
-            adSpend: Number(c.ad_spend) || 0,
-            newDonors: Number(c.new_donors) || 0,
-            revenue: Number(c.revenue) || 0,
-            hookType: c.hook_type,
-            status: c.status,
-            startDate: c.start_date,
-            notes: c.notes
-          }));
+        // Helper merge 2 arah: tarik dari DB & dorong item lokal baru yang belum ada di DB
+        const mergeCollection = async (tableName, entityKey, localList, dbRows, dbToLocal, localToDb) => {
+          const pendingDeletes = new Set(pending.deletes[entityKey] || []);
+          const pendingUpserts = new Set(pending.upserts[entityKey] || []);
+          const dbIds = new Set((dbRows || []).map(r => r.id));
+
+          // Item yang ada di DB -> map ke lokal (skip jika sedang menunggu dihapus lokal)
+          const mergedMap = new Map();
+          (dbRows || []).forEach(row => {
+            if (!pendingDeletes.has(row.id)) {
+              mergedMap.set(row.id, dbToLocal(row));
+            }
+          });
+
+          // Pertahankan item lokal yang sedang menunggu upsert ATAU baru dibuat lokal dan belum masuk DB
+          const toPushToDb = [];
+          (localList || []).forEach(localItem => {
+            if (pendingDeletes.has(localItem.id)) return;
+            if (pendingUpserts.has(localItem.id)) {
+              mergedMap.set(localItem.id, localItem);
+            } else if (!dbIds.has(localItem.id) && this.hasSavedLocalState) {
+              mergedMap.set(localItem.id, localItem);
+              toPushToDb.push(localItem);
+            }
+          });
+
+          if (toPushToDb.length > 0) {
+            await client.from(tableName).upsert(toPushToDb.map(localToDb), { onConflict: 'id' });
+          }
+
+          return Array.from(mergedMap.values());
+        };
+
+        // 4. Fetch & Sync Tasks
+        const { data: dbTasks, error: taskErr } = await client.from('tasks').select('*');
+        if (!taskErr && Array.isArray(dbTasks)) {
+          if (dbTasks.length > 0 || this.hasSavedLocalState) {
+            const mergedTasks = await mergeCollection('tasks', 'tasks', this.tasks, dbTasks, mapDbToTask, mapTaskToDb);
+            this.tasks = sortTasksChronologically(mergedTasks);
+          }
         }
 
-        // 4. Fetch Donation Programs (Urutan kronologis: Program lama di atas, program baru selalu di bagian bawah)
+        // 5. Fetch & Sync Journal Logs
+        const { data: dbLogs, error: logErr } = await client.from('journal_logs').select('*').order('date', { ascending: false });
+        if (!logErr && Array.isArray(dbLogs)) {
+          if (dbLogs.length > 0 || this.hasSavedLocalState) {
+            const mergedLogs = await mergeCollection('journal_logs', 'journalLogs', this.journalLogs, dbLogs, mapDbToJournalLog, mapJournalLogToDb);
+            this.journalLogs = mergedLogs.sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
+          }
+        }
+
+        // 6. Fetch & Sync Milestones
+        const { data: dbMilestones, error: mErr } = await client.from('milestones').select('*').order('deadline', { ascending: true });
+        if (!mErr && Array.isArray(dbMilestones)) {
+          if (dbMilestones.length > 0 || this.hasSavedLocalState) {
+            const mergedMilestones = await mergeCollection('milestones', 'milestones', this.milestones, dbMilestones, mapDbToMilestone, mapMilestoneToDb);
+            this.milestones = mergedMilestones.sort((a, b) => new Date(a.deadline || 0) - new Date(b.deadline || 0));
+          }
+        }
+
+        // 7. Fetch & Sync Campaigns
+        const { data: dbCampaigns, error: campErr } = await client.from('campaigns').select('*').order('created_at', { ascending: false });
+        if (!campErr && Array.isArray(dbCampaigns)) {
+          if (dbCampaigns.length > 0 || this.hasSavedLocalState) {
+            this.campaigns = await mergeCollection('campaigns', 'campaigns', this.campaigns, dbCampaigns, mapDbToCampaign, mapCampaignToDb);
+          }
+        }
+
+        // 8. Fetch & Sync Donation Programs
         const { data: dbPrograms, error: progErr } = await client.from('donation_programs').select('*').order('created_at', { ascending: true });
-        if (!progErr && dbPrograms && dbPrograms.length > 0) {
-          this.donationPrograms = dbPrograms.map(p => ({
-            id: p.id,
-            name: p.name,
-            category: p.category || 'Wakaf',
-            targetAmount: Number(p.target_amount) || 0,
-            realizedAmount: Number(p.realized_amount) || 0,
-            adSpend: Number(p.ad_spend) || 0,
-            newDonors: Number(p.new_donors) || 0,
-            status: p.status || 'Active',
-            description: p.description || '',
-            createdAt: p.created_at
+        if (!progErr && Array.isArray(dbPrograms)) {
+          if (dbPrograms.length > 0 || this.hasSavedLocalState) {
+            this.donationPrograms = await mergeCollection('donation_programs', 'donationPrograms', this.donationPrograms, dbPrograms, mapDbToDonationProgram, mapDonationProgramToDb);
+          }
+        }
+
+        // 9. Fetch & Sync RD KPIs
+        const { data: dbKpis, error: kpiErr } = await client.from('rd_kpis').select('*').order('no', { ascending: true });
+        if (!kpiErr && Array.isArray(dbKpis) && dbKpis.length > 0) {
+          this.rdKpis = dbKpis.map(k => ({
+            id: k.id,
+            no: k.no,
+            metric: k.metric,
+            targetKpi: k.target_kpi,
+            hasProductPrice: Boolean(k.has_product_price),
+            actualTarget: Number(k.actual_target) || 0,
+            actualTargetFormatted: k.actual_target_formatted || '',
+            currentValue: Number(k.current_value) || 0,
+            currentValueFormatted: k.current_value_formatted || '',
+            unit: k.unit || 'percent',
+            status: k.status || 'optimal',
+            funnelPhase: k.funnel_phase || '',
+            actions: Array.isArray(k.actions) ? k.actions : []
           }));
         }
 
         this.saveToStorage();
+        this.dbSyncStatus = 'synced';
+        this.lastSyncedAt = new Date().toISOString();
+        this.dbLastError = '';
       } catch (e) {
         console.error('Error syncing with Supabase:', e);
+        this.dbSyncStatus = 'error';
+        this.dbLastError = e.message;
       }
     },
 
@@ -600,53 +1033,106 @@ export const useGrowthFlowStore = defineStore('growthFlow', {
       if (!client || this._realtimeSubscribed) return;
 
       try {
+        // Sinkronkan otomatis ketika koneksi internet kembali online
+        if (typeof window !== 'undefined' && !this._onlineListenerAttached) {
+          window.addEventListener('online', () => {
+            this.isOffline = false;
+            this.syncWithSupabase();
+          });
+          window.addEventListener('offline', () => {
+            this.isOffline = true;
+          });
+          this._onlineListenerAttached = true;
+        }
+
         client
           .channel('realtime:rnd-growthflow')
           .on(
             'postgres_changes',
             { event: '*', schema: 'public', table: 'donation_programs' },
             (payload) => {
-              console.log('⚡ Realtime donation_programs update:', payload.eventType, payload.new);
               if (payload.eventType === 'INSERT') {
-                const newP = payload.new;
-                const mapped = {
-                  id: newP.id,
-                  name: newP.name,
-                  category: newP.category || 'Wakaf',
-                  targetAmount: Number(newP.target_amount) || 0,
-                  realizedAmount: Number(newP.realized_amount) || 0,
-                  adSpend: Number(newP.ad_spend) || 0,
-                  newDonors: Number(newP.new_donors) || 0,
-                  status: newP.status || 'Active',
-                  description: newP.description || ''
-                };
-                const exists = this.donationPrograms.some(p => p.id === mapped.id);
-                if (!exists) {
-                  // Program baru selalu ditambahkan ke bagian paling bawah tabel
+                const mapped = mapDbToDonationProgram(payload.new);
+                if (!this.donationPrograms.some(p => p.id === mapped.id)) {
                   this.donationPrograms.push(mapped);
                   this.saveToStorage();
                 }
               } else if (payload.eventType === 'UPDATE') {
-                const updated = payload.new;
-                const idx = this.donationPrograms.findIndex(p => p.id === updated.id);
+                const mapped = mapDbToDonationProgram(payload.new);
+                const idx = this.donationPrograms.findIndex(p => p.id === mapped.id);
                 if (idx !== -1) {
-                  this.donationPrograms[idx] = {
-                    ...this.donationPrograms[idx],
-                    name: updated.name,
-                    category: updated.category || this.donationPrograms[idx].category,
-                    targetAmount: Number(updated.target_amount) || this.donationPrograms[idx].targetAmount,
-                    realizedAmount: Number(updated.realized_amount) || 0,
-                    adSpend: Number(updated.ad_spend) || 0,
-                    newDonors: Number(updated.new_donors) || 0,
-                    status: updated.status || 'Active',
-                    description: updated.description || ''
-                  };
+                  this.donationPrograms[idx] = { ...this.donationPrograms[idx], ...mapped };
                   this.saveToStorage();
                 } else {
                   this.syncWithSupabase();
                 }
               } else if (payload.eventType === 'DELETE') {
                 this.donationPrograms = this.donationPrograms.filter(p => p.id !== payload.old.id);
+                this.saveToStorage();
+              }
+            }
+          )
+          .on(
+            'postgres_changes',
+            { event: '*', schema: 'public', table: 'tasks' },
+            (payload) => {
+              if (payload.eventType === 'INSERT' || payload.eventType === 'UPDATE') {
+                const mapped = mapDbToTask(payload.new);
+                const idx = this.tasks.findIndex(t => t.id === mapped.id);
+                if (idx !== -1) this.tasks[idx] = mapped;
+                else this.tasks.push(mapped);
+                this.tasks = sortTasksChronologically(this.tasks);
+                this.saveToStorage();
+              } else if (payload.eventType === 'DELETE') {
+                this.tasks = this.tasks.filter(t => t.id !== payload.old.id);
+                this.saveToStorage();
+              }
+            }
+          )
+          .on(
+            'postgres_changes',
+            { event: '*', schema: 'public', table: 'milestones' },
+            (payload) => {
+              if (payload.eventType === 'INSERT' || payload.eventType === 'UPDATE') {
+                const mapped = mapDbToMilestone(payload.new);
+                const idx = this.milestones.findIndex(m => m.id === mapped.id);
+                if (idx !== -1) this.milestones[idx] = mapped;
+                else this.milestones.push(mapped);
+                this.saveToStorage();
+              } else if (payload.eventType === 'DELETE') {
+                this.milestones = this.milestones.filter(m => m.id !== payload.old.id);
+                this.saveToStorage();
+              }
+            }
+          )
+          .on(
+            'postgres_changes',
+            { event: '*', schema: 'public', table: 'journal_logs' },
+            (payload) => {
+              if (payload.eventType === 'INSERT' || payload.eventType === 'UPDATE') {
+                const mapped = mapDbToJournalLog(payload.new);
+                const idx = this.journalLogs.findIndex(l => l.id === mapped.id);
+                if (idx !== -1) this.journalLogs[idx] = mapped;
+                else this.journalLogs.unshift(mapped);
+                this.saveToStorage();
+              } else if (payload.eventType === 'DELETE') {
+                this.journalLogs = this.journalLogs.filter(l => l.id !== payload.old.id);
+                this.saveToStorage();
+              }
+            }
+          )
+          .on(
+            'postgres_changes',
+            { event: '*', schema: 'public', table: 'campaigns' },
+            (payload) => {
+              if (payload.eventType === 'INSERT' || payload.eventType === 'UPDATE') {
+                const mapped = mapDbToCampaign(payload.new);
+                const idx = this.campaigns.findIndex(c => c.id === mapped.id);
+                if (idx !== -1) this.campaigns[idx] = mapped;
+                else this.campaigns.unshift(mapped);
+                this.saveToStorage();
+              } else if (payload.eventType === 'DELETE') {
+                this.campaigns = this.campaigns.filter(c => c.id !== payload.old.id);
                 this.saveToStorage();
               }
             }
@@ -672,10 +1158,9 @@ export const useGrowthFlowStore = defineStore('growthFlow', {
         this.tasks = sortTasksChronologically(this.tasks);
         this.saveToStorage();
 
-        // Sync to Supabase if connected
-        const client = this.getSupabaseClient();
-        if (client) {
-          client.from('tasks').update({ is_completed: task.completed }).eq('id', taskId).then();
+        const updatedTask = this.tasks.find(t => t.id === taskId);
+        if (updatedTask) {
+          this._persistUpsert('tasks', 'tasks', mapTaskToDb(updatedTask), taskId);
         }
 
         return task.completed;
@@ -696,18 +1181,9 @@ export const useGrowthFlowStore = defineStore('growthFlow', {
         this.tasks = sortTasksChronologically(this.tasks);
         this.saveToStorage();
 
-        // Sync to Supabase if connected
-        const client = this.getSupabaseClient();
-        if (client) {
-          client.from('tasks').update({
-            is_completed: true,
-            obstacle: task.obstacle || null,
-            evaluation: task.evaluation || null,
-            conclusion: task.conclusion || null,
-            work_result_url: task.workResultUrl || null,
-            work_result_title: task.workResultTitle || null,
-            attachments: Array.isArray(task.attachments) ? task.attachments : []
-          }).eq('id', taskId).then();
+        const updatedTask = this.tasks.find(t => t.id === taskId);
+        if (updatedTask) {
+          this._persistUpsert('tasks', 'tasks', mapTaskToDb(updatedTask), taskId);
         }
 
         return true;
@@ -717,8 +1193,9 @@ export const useGrowthFlowStore = defineStore('growthFlow', {
 
     setWorkDaysPerWeek(days) {
       if (this.profile) {
-        this.profile.workDaysPerWeek = days;
+        this.profile.workDaysPerWeek = Number(days) || 3;
         this.saveToStorage();
+        this._persistUpsert('profiles', 'profile', mapProfileToDb(this.profile, this.rdProductPrice));
       }
     },
 
@@ -743,27 +1220,7 @@ export const useGrowthFlowStore = defineStore('growthFlow', {
       this.tasks = sortTasksChronologically(this.tasks);
       this.saveToStorage();
 
-      // Sync to Supabase if connected
-      const client = this.getSupabaseClient();
-      if (client) {
-        client.from('tasks').insert({
-          id: newTask.id,
-          title: newTask.title,
-          category: String(newTask.category).toLowerCase(),
-          is_completed: newTask.completed,
-          estimated_hours: newTask.estimatedHours,
-          priority: String(newTask.priority).toLowerCase(),
-          due_date: newTask.date,
-          description: newTask.notes,
-          obstacle: newTask.obstacle || null,
-          evaluation: newTask.evaluation || null,
-          conclusion: newTask.conclusion || null,
-          work_result_url: newTask.workResultUrl || null,
-          work_result_title: newTask.workResultTitle || null,
-          attachments: Array.isArray(newTask.attachments) ? newTask.attachments : []
-        }).then();
-      }
-
+      this._persistUpsert('tasks', 'tasks', mapTaskToDb(newTask), newTask.id);
       return newTask;
     },
 
@@ -779,24 +1236,10 @@ export const useGrowthFlowStore = defineStore('growthFlow', {
         this.tasks = sortTasksChronologically(this.tasks);
         this.saveToStorage();
 
-        const client = this.getSupabaseClient();
-        if (client) {
-          const t = this.tasks[idx];
-          client.from('tasks').update({
-            title: t.title,
-            category: String(t.category).toLowerCase(),
-            is_completed: Boolean(t.completed),
-            estimated_hours: t.estimatedHours,
-            priority: String(t.priority).toLowerCase(),
-            due_date: t.date,
-            description: t.notes,
-            obstacle: t.obstacle || null,
-            evaluation: t.evaluation || null,
-            conclusion: t.conclusion || null,
-            work_result_url: t.workResultUrl || null,
-            work_result_title: t.workResultTitle || null,
-            attachments: Array.isArray(t.attachments) ? t.attachments : []
-          }).eq('id', taskId).then();
+        // Penting: Ambil setelah sort menggunakan ID agar tidak salah index!
+        const updatedTask = this.tasks.find(t => t.id === taskId);
+        if (updatedTask) {
+          this._persistUpsert('tasks', 'tasks', mapTaskToDb(updatedTask), taskId);
         }
       }
     },
@@ -804,11 +1247,7 @@ export const useGrowthFlowStore = defineStore('growthFlow', {
     deleteTask(taskId) {
       this.tasks = this.tasks.filter(t => t.id !== taskId);
       this.saveToStorage();
-
-      const client = this.getSupabaseClient();
-      if (client) {
-        client.from('tasks').delete().eq('id', taskId).then();
-      }
+      this._persistDelete('tasks', 'tasks', taskId);
     },
 
     // Journal Log Actions
@@ -825,17 +1264,7 @@ export const useGrowthFlowStore = defineStore('growthFlow', {
       this.journalLogs.unshift(newLog);
       this.saveToStorage();
 
-      const client = this.getSupabaseClient();
-      if (client) {
-        client.from('journal_logs').insert({
-          date: newLog.date,
-          focus: newLog.focus,
-          evaluation: newLog.evaluation,
-          growth_findings: newLog.growthFindings,
-          next_steps: newLog.nextSteps
-        }).then();
-      }
-
+      this._persistUpsert('journal_logs', 'journalLogs', mapJournalLogToDb(newLog), newLog.id);
       return newLog;
     },
 
@@ -844,7 +1273,14 @@ export const useGrowthFlowStore = defineStore('growthFlow', {
       if (idx !== -1) {
         this.journalLogs[idx] = { ...this.journalLogs[idx], ...updates };
         this.saveToStorage();
+        this._persistUpsert('journal_logs', 'journalLogs', mapJournalLogToDb(this.journalLogs[idx]), logId);
       }
+    },
+
+    deleteJournalLog(logId) {
+      this.journalLogs = this.journalLogs.filter(l => l.id !== logId);
+      this.saveToStorage();
+      this._persistDelete('journal_logs', 'journalLogs', logId);
     },
 
     // Milestone Actions
@@ -856,18 +1292,31 @@ export const useGrowthFlowStore = defineStore('growthFlow', {
         status: 'In Progress',
         type: 'Monthly',
         category: 'OUTCOME',
+        obstacle: '',
+        evaluation: '',
+        conclusion: '',
+        workResultUrl: '',
+        workResultTitle: '',
+        attachments: [],
         ...milestoneData
       };
       this.milestones.push(newM);
       this.saveToStorage();
+      this._persistUpsert('milestones', 'milestones', mapMilestoneToDb(newM), newM.id);
       return newM;
     },
 
     updateMilestone(milestoneId, updates) {
       const idx = this.milestones.findIndex(m => m.id === milestoneId);
       if (idx !== -1) {
-        this.milestones[idx] = { ...this.milestones[idx], ...updates };
+        const existing = this.milestones[idx];
+        this.milestones[idx] = {
+          ...existing,
+          ...updates,
+          attachments: updates.attachments !== undefined ? updates.attachments : (existing.attachments || [])
+        };
         this.saveToStorage();
+        this._persistUpsert('milestones', 'milestones', mapMilestoneToDb(this.milestones[idx]), milestoneId);
       }
     },
 
@@ -876,10 +1325,11 @@ export const useGrowthFlowStore = defineStore('growthFlow', {
       if (m) {
         m.status = 'Done';
         m.progressPercent = 100;
-        if (obstacle) m.obstacle = obstacle;
-        if (evaluation) m.evaluation = evaluation;
-        if (conclusion) m.conclusion = conclusion;
+        if (obstacle !== undefined && obstacle !== null) m.obstacle = obstacle;
+        if (evaluation !== undefined && evaluation !== null) m.evaluation = evaluation;
+        if (conclusion !== undefined && conclusion !== null) m.conclusion = conclusion;
         this.saveToStorage();
+        this._persistUpsert('milestones', 'milestones', mapMilestoneToDb(m), milestoneId);
         return true;
       }
       return false;
@@ -888,6 +1338,7 @@ export const useGrowthFlowStore = defineStore('growthFlow', {
     deleteMilestone(milestoneId) {
       this.milestones = this.milestones.filter(m => m.id !== milestoneId);
       this.saveToStorage();
+      this._persistDelete('milestones', 'milestones', milestoneId);
     },
 
     // Campaign Actions
@@ -908,22 +1359,7 @@ export const useGrowthFlowStore = defineStore('growthFlow', {
       this.campaigns.unshift(newCamp);
       this.saveToStorage();
 
-      const client = this.getSupabaseClient();
-      if (client) {
-        client.from('campaigns').insert({
-          name: newCamp.name,
-          platform: newCamp.platform,
-          stage: newCamp.stage,
-          ad_spend: newCamp.adSpend,
-          new_donors: newCamp.newDonors,
-          revenue: newCamp.revenue,
-          hook_type: newCamp.hookType,
-          status: newCamp.status,
-          start_date: newCamp.startDate,
-          notes: newCamp.notes
-        }).then();
-      }
-
+      this._persistUpsert('campaigns', 'campaigns', mapCampaignToDb(newCamp), newCamp.id);
       return newCamp;
     },
 
@@ -932,22 +1368,7 @@ export const useGrowthFlowStore = defineStore('growthFlow', {
       if (idx !== -1) {
         this.campaigns[idx] = { ...this.campaigns[idx], ...updates };
         this.saveToStorage();
-
-        const client = this.getSupabaseClient();
-        if (client) {
-          const camp = this.campaigns[idx];
-          client.from('campaigns').update({
-            name: camp.name,
-            platform: camp.platform,
-            stage: camp.stage,
-            ad_spend: camp.adSpend,
-            new_donors: camp.newDonors,
-            revenue: camp.revenue,
-            hook_type: camp.hookType,
-            status: camp.status,
-            notes: camp.notes
-          }).eq('id', campaignId).then();
-        }
+        this._persistUpsert('campaigns', 'campaigns', mapCampaignToDb(this.campaigns[idx]), campaignId);
       }
     },
 
@@ -956,22 +1377,14 @@ export const useGrowthFlowStore = defineStore('growthFlow', {
       if (camp) {
         camp.stage = newStage;
         this.saveToStorage();
-
-        const client = this.getSupabaseClient();
-        if (client) {
-          client.from('campaigns').update({ stage: newStage }).eq('id', campaignId).then();
-        }
+        this._persistUpsert('campaigns', 'campaigns', mapCampaignToDb(camp), campaignId);
       }
     },
 
     deleteCampaign(campaignId) {
       this.campaigns = this.campaigns.filter(c => c.id !== campaignId);
       this.saveToStorage();
-
-      const client = this.getSupabaseClient();
-      if (client) {
-        client.from('campaigns').delete().eq('id', campaignId).then();
-      }
+      this._persistDelete('campaigns', 'campaigns', campaignId);
     },
 
     // Donation Program Actions
@@ -990,20 +1403,7 @@ export const useGrowthFlowStore = defineStore('growthFlow', {
       this.donationPrograms.push(newProg);
       this.saveToStorage();
 
-      const client = this.getSupabaseClient();
-      if (client) {
-        client.from('donation_programs').insert({
-          name: newProg.name,
-          category: newProg.category,
-          target_amount: newProg.targetAmount,
-          realized_amount: newProg.realizedAmount,
-          ad_spend: newProg.adSpend,
-          new_donors: newProg.newDonors,
-          status: newProg.status,
-          description: newProg.description
-        }).then();
-      }
-
+      this._persistUpsert('donation_programs', 'donationPrograms', mapDonationProgramToDb(newProg), newProg.id);
       return newProg;
     },
 
@@ -1012,44 +1412,31 @@ export const useGrowthFlowStore = defineStore('growthFlow', {
       if (idx !== -1) {
         this.donationPrograms[idx] = { ...this.donationPrograms[idx], ...updates };
         this.saveToStorage();
-
-        const client = this.getSupabaseClient();
-        if (client) {
-          const p = this.donationPrograms[idx];
-          client.from('donation_programs').update({
-            name: p.name,
-            category: p.category,
-            target_amount: p.targetAmount,
-            realized_amount: p.realizedAmount,
-            ad_spend: p.adSpend,
-            new_donors: p.newDonors,
-            status: p.status,
-            description: p.description
-          }).eq('id', progId).then();
-        }
+        this._persistUpsert('donation_programs', 'donationPrograms', mapDonationProgramToDb(this.donationPrograms[idx]), progId);
       }
     },
 
     deleteDonationProgram(progId) {
       this.donationPrograms = this.donationPrograms.filter(p => p.id !== progId);
       this.saveToStorage();
-
-      const client = this.getSupabaseClient();
-      if (client) {
-        client.from('donation_programs').delete().eq('id', progId).then();
-      }
+      this._persistDelete('donation_programs', 'donationPrograms', progId);
     },
 
     // Profile Actions
     updateProfile(newProfile) {
       this.profile = { ...this.profile, ...newProfile };
       this.saveToStorage();
+      this._persistUpsert('profiles', 'profile', mapProfileToDb(this.profile, this.rdProductPrice));
     },
 
     // R&D KPI Actions
     setRdProductPrice(price) {
       this.rdProductPrice = Number(price) || 0;
+      if (this.profile) {
+        this.profile.rdProductPrice = this.rdProductPrice;
+      }
       this.saveToStorage();
+      this._persistUpsert('profiles', 'profile', mapProfileToDb(this.profile, this.rdProductPrice));
     },
 
     updateRdKpiAction(kpiId, updates) {
@@ -1057,13 +1444,14 @@ export const useGrowthFlowStore = defineStore('growthFlow', {
       if (idx !== -1) {
         this.rdKpis[idx] = { ...this.rdKpis[idx], ...updates };
         this.saveToStorage();
+        this._persistUpsert('rd_kpis', 'rdKpis', mapRdKpiToDb(this.rdKpis[idx]), kpiId);
       }
     },
 
     // Reset to Mock Data
     resetToMockData() {
       this.profile = { ...initialProfile };
-      this.tasks = [...initialTasks];
+      this.tasks = sortTasksChronologically([...initialTasks]);
       this.journalLogs = [...initialJournalLogs];
       this.milestones = [...initialMilestones];
       this.campaigns = [...initialCampaigns];
@@ -1071,6 +1459,7 @@ export const useGrowthFlowStore = defineStore('growthFlow', {
       this.rdProductPrice = initialRdProductPrice;
       this.rdKpis = [...initialRdKpis];
       this.saveToStorage();
+      this.pushAllLocalDataToSupabase();
     },
 
     // Export/Import JSON
@@ -1094,7 +1483,7 @@ export const useGrowthFlowStore = defineStore('growthFlow', {
       try {
         const parsed = JSON.parse(jsonStr);
         if (parsed.profile) this.profile = parsed.profile;
-        if (parsed.tasks) this.tasks = parsed.tasks;
+        if (parsed.tasks) this.tasks = sortTasksChronologically(parsed.tasks);
         if (parsed.journalLogs) this.journalLogs = parsed.journalLogs;
         if (parsed.milestones) this.milestones = parsed.milestones;
         if (parsed.campaigns) this.campaigns = parsed.campaigns;
@@ -1102,6 +1491,7 @@ export const useGrowthFlowStore = defineStore('growthFlow', {
         if (parsed.rdProductPrice !== undefined) this.rdProductPrice = parsed.rdProductPrice;
         if (parsed.rdKpis) this.rdKpis = parsed.rdKpis;
         this.saveToStorage();
+        this.pushAllLocalDataToSupabase();
         return { success: true };
       } catch (err) {
         return { success: false, error: err.message };

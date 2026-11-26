@@ -533,19 +533,24 @@ function handleProgressChange(item) {
     // Prompt evaluation modal before marking complete
     openEvaluationModal(item);
   } else {
-    if (item.progressPercent < 100 && item.status === 'Done') {
-      item.status = 'In Progress';
-    }
-    store.saveToStorage();
+    const nextStatus = (item.progressPercent < 100 && item.status === 'Done')
+      ? 'In Progress'
+      : item.status;
+    store.updateMilestone(item.id, {
+      progressPercent: Number(item.progressPercent) || 0,
+      status: nextStatus
+    });
   }
 }
 
 function handleStatusClick(item, event) {
   if (item.status === 'Done') {
-    // Unmark to in-progress
-    item.status = 'In Progress';
-    if (item.progressPercent >= 100) item.progressPercent = 90;
-    store.saveToStorage();
+    // Unmark to in-progress & simpan ke database
+    const nextProgress = item.progressPercent >= 100 ? 90 : Number(item.progressPercent) || 0;
+    store.updateMilestone(item.id, {
+      status: 'In Progress',
+      progressPercent: nextProgress
+    });
   } else {
     // Open evaluation modal before completing
     openEvaluationModal(item);

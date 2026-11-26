@@ -38,15 +38,38 @@
           <Lock class="w-3.5 h-3.5" />
         </button>
 
-        <!-- Online / Offline Status -->
-        <div
-          class="hidden sm:flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-xs font-medium border transition-colors shadow-micro bg-white"
-          :class="isOnline ? 'text-emerald-700 border-emerald-200 bg-emerald-50/50' : 'text-amber-700 border-amber-200 bg-amber-50/50'"
-          :title="isOnline ? 'Terhubung (Online)' : 'Offline Mode (Local Cache Aktif)'"
+        <!-- Online / Database Sync Status -->
+        <button
+          type="button"
+          @click="store.syncWithSupabase()"
+          class="hidden sm:flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-xs font-medium border transition-colors shadow-micro bg-white cursor-pointer hover:brightness-95"
+          :class="!isOnline
+            ? 'text-amber-700 border-amber-200 bg-amber-50/50'
+            : store.dbSyncStatus === 'error'
+              ? 'text-rose-700 border-rose-200 bg-rose-50/50'
+              : 'text-emerald-700 border-emerald-200 bg-emerald-50/50'"
+          :title="!isOnline
+            ? 'Offline Mode (Perubahan diantrekan dan otomatis disinkronkan ke DB saat online)'
+            : store.dbSyncStatus === 'syncing'
+              ? 'Sedang menyinkronkan ke Database Supabase...'
+              : store.dbSyncStatus === 'error'
+                ? `Gagal sinkron DB: ${store.dbLastError || 'Periksa koneksi'}. Klik untuk coba lagi.`
+                : 'Online • Terhubung & Tersinkron ke Database Supabase (Klik untuk sinkron manual)'"
         >
-          <span class="w-2 h-2 rounded-full" :class="isOnline ? 'bg-emerald-500 animate-pulse' : 'bg-amber-500'"></span>
-          <span>{{ isOnline ? 'Online' : 'Offline' }}</span>
-        </div>
+          <span
+            class="w-2 h-2 rounded-full"
+            :class="!isOnline
+              ? 'bg-amber-500'
+              : store.dbSyncStatus === 'syncing'
+                ? 'bg-sky-500 animate-ping'
+                : store.dbSyncStatus === 'error'
+                  ? 'bg-rose-500'
+                  : 'bg-emerald-500 animate-pulse'"
+          ></span>
+          <span>
+            {{ !isOnline ? 'Offline' : store.dbSyncStatus === 'syncing' ? 'Menyimpan...' : 'Online' }}
+          </span>
+        </button>
 
         <!-- Tambah Task Button (Moved Next to Profile) -->
         <button

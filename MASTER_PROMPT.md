@@ -393,3 +393,22 @@ VITE_SUPABASE_ANON_KEY=[SUPABASE_ANON_PUBLIC_KEY]
 5. **Input Angka Target Fleksibel Tanpa Batasan Kelipatan:**
    - Kolom target kuartal pada pengaturan profil (`ProfileSettingsView.vue`) mendukung masukan angka berapapun secara presisi tanpa pembulatan ke atas maupun ke bawah (`step="any"`, form `novalidate`).
 
+---
+
+## 9. PERSISTENSI DATABASE SUPABASE PENUH & ANTI-HILANG (FULL TWO-WAY SYNC)
+1. **Sinkronisasi Penuh Seluruh Modul ke Database (`growthFlowStore.js`):**
+   - Setiap perubahan yang diinput pengguna (tambah, edit, hapus, centang selesai, pengisian evaluasi kendala/kesimpulan, lampiran link, perubahan progres slider, pengaturan hari kerja, target kuartal, harga jual acuan KPI, dan perubahan kampanye/program donasi) otomatis tersimpan secara *upsert* / *delete* ke tabel terkait di Supabase (`profiles`, `tasks`, `journal_logs`, `milestones`, `campaigns`, `donation_programs`, `rd_kpis`).
+   - Setiap entri baru menggunakan ID lokal yang konsisten (`upsert` dengan `id`) sehingga operasi edit dan hapus segera sesudahnya langsung mencocokkan baris yang tepat di database.
+   - Menghilangkan aturan reset paksa pada inisialisasi state sehingga jumlah program donasi maupun milestone pengguna tidak pernah dikembalikan ke *mock data*.
+
+2. **Antrean Sinkronisasi Offline (*Pending Sync Queue*):**
+   - Jika perangkat sedang offline atau terjadi gangguan koneksi, setiap perubahan diantrekan aman di `localStorage` (`rnd_growthflow_pending_sync_v1`).
+   - Begitu koneksi kembali online atau aplikasi dibuka ulang (`syncWithSupabase`), seluruh antrean tertunda (`flushPendingSync`) otomatis dieksekusi ke database sebelum menarik data terbaru, serta seluruh channel *Supabase Realtime* aktif memantau pembaruan lintas perangkat.
+
+---
+
+## 10. LAPORAN KINERJA RESMI BAGIAN IV: EVALUASI EKSPERIMEN PER PERIODE
+- Bagian **IV. Catatan Evaluasi Eksperimen & Temuan Lapangan** (`OfficialReportView.vue`) secara dinamis mengumpulkan hasil evaluasi (`evaluation`, `obstacle`, `conclusion`) dari **Checklist Jurnal (`tasks`)**, **Agenda & Roadmap (`milestones`)**, serta **Log Eksperimen Harian (`journalLogs`)** yang tanggalnya berada **tepat di bulan/periode yang dipilih** (`matchesSelectedPeriod`).
+- Catatan atau berkas evaluasi dari bulan-bulan sebelumnya **tidak akan pernah dimasukkan** saat melihat atau mencetak laporan bulan aktif.
+
+

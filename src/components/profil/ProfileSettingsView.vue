@@ -627,7 +627,7 @@ const currentWebhookUrl = computed(() => {
 });
 
 const isSupabaseActive = computed(() => {
-  return Boolean(store.profile.supabaseUrl && store.profile.supabaseAnonKey && store.profile.isSupabaseConnected);
+  return Boolean(store.getSupabaseClient() && store.dbSyncStatus !== 'error');
 });
 
 // Photo Adjustment Handlers - Direct Drag / Pan on Photo Box
